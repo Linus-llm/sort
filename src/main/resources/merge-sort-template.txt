@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="da">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Merge sort · Spil</title>
+    <style>
+        * { box-sizing: border-box; }
+        body { margin: 0; background: #eef2f6; color: #172635; font: 1rem system-ui, sans-serif; }
+        main { max-width: 920px; margin: 2rem auto; padding: 0 1rem; }
+        h1 { margin: 0 0 .5rem; }
+        .panel { background: white; border: 1px solid #ccd6e0; border-radius: 14px; padding: 1rem; }
+        .controls { display: flex; gap: .65rem; align-items: center; flex-wrap: wrap; }
+        button { padding: .55rem .8rem; border: 1px solid #aabacb; border-radius: 7px; background: white; color: inherit; font: inherit; cursor: pointer; }
+        button:disabled { opacity: .45; cursor: default; }
+        #play { background: #203e61; border-color: #203e61; color: white; }
+        #step { width: 100%; margin: 1rem 0 .25rem; }
+        #message { min-height: 3em; font-weight: 600; }
+        .tree, .branches { list-style: none; margin: 0; padding: 0; }
+        .branches { margin-left: .75rem; }
+        .branches > li { position: relative; padding: .5rem 0 0 1.2rem; }
+        .branches > li::before, .branches > li::after { content: ""; position: absolute; left: 0; border-color: #aabacb; border-style: solid; }
+        .branches > li::before { top: 0; bottom: 0; border-width: 0 0 0 1px; }
+        .branches > li::after { top: 1.45rem; width: 1.2rem; border-width: 1px 0 0; }
+        .branches > li:last-child::before { bottom: auto; height: 1.45rem; }
+        .node { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .55rem; padding: .35rem .6rem; border: 1px solid #d6e1eb; border-radius: 7px; background: #f1f5f9; }
+        .node.merged { background: #e8f5ee; }
+        .node.current { border-color: #a35913; box-shadow: inset 3px 0 #a35913; }
+        .status { color: #485c70; font-size: .85rem; }
+        .ratings { display: inline-flex; flex-wrap: wrap; gap: .25rem; }
+        .rating { padding: .12rem .38rem; border-radius: 4px; background: white; font-variant-numeric: tabular-nums; }
+        .candidate { background: #fff0d1; }
+        .selected { background: #c0ebd2; font-weight: 600; }
+    </style>
+</head>
+<body>
+<main>
+    <h1>Merge sort</h1>
+    <p>Spillene deles i mindre halvdele og flettes fra laveste til højeste rating.</p>
+    <section class="panel" aria-label="Visualisering">
+        <div class="controls">
+            <button id="previous" type="button">Forrige</button>
+            <button id="play" type="button">Afspil</button>
+            <button id="next" type="button">Næste</button>
+        </div>
+        <input id="step" type="range" min="0" value="0" aria-label="Vælg trin">
+        <output id="progress" for="step"></output>
+        <p id="message" aria-live="polite"></p>
+        <ul id="tree" class="tree" aria-label="Opdelinger og fletninger"></ul>
+    </section>
+</main>
+<script type="application/json" id="sort-data"><!-- SORT_DATA --></script>
+<script>
+    const data = document.getElementById("sort-data").textContent.trim();
+    const frames = data.startsWith("[") ? JSON.parse(data) : [];
+    const message = document.getElementById("message");
+    const previous = document.getElementById("previous");
+    const next = document.getElementById("next");
+    const play = document.getElementById("play");
+    const slider = document.getElementById("step");
+    const progress = document.getElementById("progress");
+    const tree = document.getElementById("tree");
+    const ratingFormat = new Intl.NumberFormat("da-DK", { minimumFractionDigits: 1 });
+    let index = 0;
+    let timer = null;
+
+    function describe(game) {
+        return game.title + " (" + ratingFormat.format(game.rating) + ")";
+    }
+
+    function key(start, length) {
+        return start + ":" + length;
+    }
+
+    function treeNode(start, original, splits, merges, active, highlights) {
+        const length = original.length;
+        const nodeKey = key(start, length);
+        const split = splits.get(nodeKey);
+        const merge = merges.get(nodeKey);
+        const merged = merge?.output.length === length;
+        const games = merge?.output ?? original;
+        const highlight = highlights.get(nodeKey);
+        const item = document.createElement("li");
+        const card = document.createElement("div");
+        card.className = "node";
+        if (merged) card.classList.add("merged");
+        if (nodeKey === active) card.classList.add("current");
+
+        const label = document.createElement("strong");
+        label.textContent = length === 1
+            ? original[0].title : "Plads " + (start + 1) + "–" + (start + length);
+        card.append(label);
+        if (length > 1) {
+            const status = document.createElement("span");
+            status.className = "status";
+            status.textContent = merged ? "Flettet" : merge ? "Fletter " + games.length + "/" + length
+                : split ? "Delt" : "Klar til opdeling";
+            card.append(status);
+        }
+        const ratings = document.createElement("span");
+        ratings.className = "ratings";
+        games.forEach((game, position) => {
+            const rating = document.createElement("span");
+            rating.className = "rating";
+            rating.textContent = ratingFormat.format(game.rating);
+            rating.title = describe(game);
+            if (position === highlight?.position) {
+                rating.classList.add(highlight.selected ? "selected" : "candidate");
+            }
+            ratings.append(rating);
+        });
+        card.append(ratings);
+        item.append(card);
+
+        if (split) {
+            const branches = document.createElement("ul");
+            branches.className = "branches";
+            branches.append(
+                treeNode(start, split.left, splits, merges, active, highlights),
+                treeNode(start + split.left.length, split.right, splits, merges, active, highlights)
+            );
+            item.append(branches);
+        }
+        return item;
+    }
+
+    function renderTree(frame) {
+        const splits = new Map();
+        const merges = new Map();
+        for (let step = 0; step <= index; step++) {
+            const entry = frames[step];
+            const nodeKey = key(entry.start, entry.left.length + entry.right.length);
+            (entry.phase === "split" ? splits : merges).set(nodeKey, entry);
+        }
+        const active = key(frame.start, frame.left.length + frame.right.length);
+        const highlights = new Map();
+        if (frame.phase === "merge") {
+            highlights.set(key(frame.start, frame.left.length),
+                { position: frame.l, selected: frame.picked === "left" });
+            highlights.set(key(frame.start + frame.left.length, frame.right.length),
+                { position: frame.r, selected: frame.picked === "right" });
+            highlights.set(active, { position: frame.output.length - 1, selected: true });
+        }
+        const root = frames[0];
+        tree.replaceChildren(treeNode(root.start, [...root.left, ...root.right],
+            splits, merges, active, highlights));
+    }
+
+    function render() {
+        const frame = frames[index];
+        const length = frame.left.length + frame.right.length;
+        const range = "Plads " + (frame.start + 1) + "–" + (frame.start + length) + ". ";
+        const splitting = frame.phase === "split";
+        if (splitting) {
+            message.textContent = range + "Deler listen i " + frame.left.length
+                + " spil til venstre og " + frame.right.length + " til højre.";
+        } else {
+            const left = frame.left[frame.l];
+            const right = frame.right[frame.r];
+            const side = frame.picked === "left" ? "venstre" : "højre";
+            const chosen = frame.picked === "left" ? left : right;
+            let action = describe(chosen) + " kopieres fra " + side + ".";
+            if (left && right) {
+                action = "Sammenligner " + describe(left) + " og " + describe(right) + ". " + action;
+                if (left.rating === right.rating) {
+                    action += " Ved samme rating vælges venstre først.";
+                }
+            } else {
+                action += " Der er ingen spil tilbage i den anden halvdel.";
+            }
+            if (frame.output.length === length) {
+                action += index === frames.length - 1 ? " Hele listen er sorteret." : " Delen er flettet.";
+            }
+            message.textContent = range + action;
+        }
+        renderTree(frame);
+        slider.value = index;
+        previous.disabled = index === 0;
+        next.disabled = index === frames.length - 1;
+        progress.textContent = "Trin " + (index + 1) + " af " + frames.length;
+    }
+
+    function stopPlayback() {
+        clearInterval(timer);
+        timer = null;
+        play.textContent = "Afspil";
+    }
+
+    function goTo(step) {
+        stopPlayback();
+        index = step;
+        render();
+    }
+
+    if (frames.length === 0) {
+        message.textContent = "Kør MainMerge, og åbn browserlinket fra konsollen.";
+        [previous, next, play, slider].forEach(control => control.disabled = true);
+    } else {
+        slider.max = frames.length - 1;
+        previous.onclick = () => goTo(index - 1);
+        next.onclick = () => goTo(index + 1);
+        slider.oninput = () => goTo(Number(slider.value));
+        play.onclick = () => {
+            if (timer !== null) {
+                stopPlayback();
+                return;
+            }
+            if (index === frames.length - 1) {
+                index = 0;
+                render();
+            }
+            play.textContent = "Pause";
+            timer = setInterval(() => {
+                index++;
+                render();
+                if (index === frames.length - 1) {
+                    stopPlayback();
+                }
+            }, 1100);
+        };
+        render();
+    }
+</script>
+</body>
+</html>

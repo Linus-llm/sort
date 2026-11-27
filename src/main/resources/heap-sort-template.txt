@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="da">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>HeapSort · Spil</title>
+    <style>
+        * { box-sizing: border-box; }
+        body { margin: 0; color: #172635; background: #eef2f6; font: 1rem system-ui, sans-serif; }
+        main { max-width: 900px; margin: 2rem auto; padding: 0 1rem; }
+        h1 { margin: 0 0 .5rem; }
+        h2 { font-size: 1rem; margin: 1rem 0 .5rem; }
+        .panel { background: white; border: 1px solid #ccd6e0; border-radius: 14px; padding: 1rem; }
+        .controls { display: flex; gap: .65rem; align-items: center; flex-wrap: wrap; }
+        button { padding: .55rem .8rem; border: 1px solid #aabacb; border-radius: 7px; background: white; color: inherit; font: inherit; cursor: pointer; }
+        button:disabled { opacity: .45; cursor: default; }
+        #play { background: #203e61; border-color: #203e61; color: white; }
+        #step { width: 100%; margin: 1rem 0 .25rem; }
+        #message { min-height: 3em; font-weight: 600; }
+        .tree-view { overflow-x: auto; padding-bottom: .25rem; }
+        #tree { min-width: 420px; }
+        .branch { text-align: center; }
+        .children { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); position: relative; padding-top: .9rem; }
+        .children::before { content: ""; position: absolute; inset: 0 auto auto 50%; height: .9rem; border-left: 1px solid #8ea1b4; }
+        .children > .branch { position: relative; padding-top: .85rem; }
+        .children > .branch::before { content: ""; position: absolute; top: 0; width: 50%; height: .85rem; border-top: 1px solid #8ea1b4; }
+        .children > .branch:first-child::before { left: 50%; border-left: 1px solid #8ea1b4; }
+        .children > .branch:nth-child(2)::before { right: 50%; border-right: 1px solid #8ea1b4; }
+        .cell { display: inline-grid; min-width: 2.7rem; padding: .25rem .35rem; text-align: center; border-radius: 6px; border: 1px solid #cbd8e5; background: #edf3fa; font-variant-numeric: tabular-nums; }
+        .position { color: #485c70; font-size: .75rem; }
+        .array { display: flex; flex-wrap: wrap; gap: .35rem; padding: 0; list-style: none; }
+        .fixed { background: #dbf1e5; border-color: #87bf9e; }
+        .active { outline: 2px solid #a95915; outline-offset: 1px; }
+        .legend { color: #485c70; font-size: .875rem; }
+    </style>
+</head>
+<body>
+<main>
+    <h1>HeapSort</h1>
+    <section class="panel" aria-label="Visualisering">
+        <div class="controls">
+            <button id="previous" type="button">Forrige</button>
+            <button id="play" type="button">Afspil</button>
+            <button id="next" type="button">Næste</button>
+        </div>
+        <input id="step" type="range" min="0" value="0" aria-label="Vælg trin">
+        <output id="progress" for="step"></output>
+        <p id="message" aria-live="polite"></p>
+        <h2>Heap som træ</h2>
+        <div class="tree-view"><div id="tree"></div></div>
+        <h2>Array</h2>
+        <ol id="array" class="array"></ol>
+        <p class="legend">Orange kant markerer de aktive pladser. Grøn baggrund markerer de færdige pladser.</p>
+    </section>
+</main>
+<script type="application/json" id="sort-data"><!-- SORT_DATA --></script>
+<script>
+    const data = document.getElementById("sort-data").textContent.trim();
+    const frames = data.startsWith("[") ? JSON.parse(data) : [];
+    const message = document.getElementById("message");
+    const previous = document.getElementById("previous");
+    const next = document.getElementById("next");
+    const play = document.getElementById("play");
+    const slider = document.getElementById("step");
+    const progress = document.getElementById("progress");
+    const tree = document.getElementById("tree");
+    const array = document.getElementById("array");
+    const ratingFormat = new Intl.NumberFormat("da-DK", { minimumFractionDigits: 1 });
+    let index = 0;
+    let timer = null;
+
+    function describe(game) {
+        return game.title + " (" + ratingFormat.format(game.rating) + ")";
+    }
+
+    function describeFrame(frame) {
+        const { fase, size, first, second, games } = frame;
+        switch (fase) {
+            case "start":
+                return "Vi bygger en max-heap nedefra og op. Træets knuder viser arrayets indekser.";
+            case "heap":
+                return "Max-heapen er bygget. Den højeste rating ligger ved roden: " + describe(games[0]) + ".";
+            case "rodByttes":
+                return "Byt roden " + describe(games[first]) + " med det sidste spil i heapen, "
+                    + describe(games[second]) + ".";
+            case "placeret":
+                return describe(games[second]) + " er på sin endelige plads ved indeks " + second
+                    + ". Heapen har nu " + size + " elementer.";
+            case "tjek":
+                return first === second
+                    ? "SiftDown: " + describe(games[first]) + " er mindst lige så stor som sine børn og bliver stående."
+                    : "SiftDown: Det største barn er " + describe(games[second])
+                        + ". Det bytter plads med " + describe(games[first]) + ".";
+            case "flytNed":
+                return "SiftDown: " + describe(games[second]) + " er flyttet ned til indeks " + second + ".";
+            case "gendannet":
+                return "Max-heapen er gendannet. Den næste højeste rating ligger ved roden.";
+            default:
+                return "Alle spil er på deres endelige plads. Arrayet er sorteret fra laveste til højeste rating.";
+        }
+    }
+
+    function cell(frame, position, tag) {
+        const item = document.createElement(tag);
+        item.className = "cell";
+        if (position >= frame.size) item.className += " fixed";
+        if (position === frame.first || position === frame.second) item.className += " active";
+        item.title = describe(frame.games[position]);
+        item.setAttribute("aria-label", "Indeks " + position + ", " + item.title);
+        const label = document.createElement("span");
+        label.className = "position";
+        label.textContent = "[" + position + "]";
+        const rating = document.createElement("strong");
+        rating.textContent = ratingFormat.format(frame.games[position].rating);
+        item.append(label, rating);
+        return item;
+    }
+
+    function branch(frame, position) {
+        const node = document.createElement("div");
+        node.className = "branch";
+        node.append(cell(frame, position, "span"));
+        const left = 2 * position + 1;
+        const right = left + 1;
+        if (left < frame.size) {
+            const children = document.createElement("div");
+            children.className = "children";
+            children.append(branch(frame, left));
+            if (right < frame.size) children.append(branch(frame, right));
+            node.append(children);
+        }
+        return node;
+    }
+
+    function render() {
+        const frame = frames[index];
+        message.textContent = describeFrame(frame);
+        tree.replaceChildren();
+        if (frame.size > 0) {
+            tree.append(branch(frame, 0));
+        } else {
+            tree.textContent = "Heapen er tom.";
+        }
+        array.replaceChildren(...frame.games.map((_, position) => cell(frame, position, "li")));
+        slider.value = index;
+        previous.disabled = index === 0;
+        next.disabled = index === frames.length - 1;
+        progress.textContent = "Trin " + (index + 1) + " af " + frames.length;
+    }
+
+    function stopPlayback() {
+        clearInterval(timer);
+        timer = null;
+        play.textContent = "Afspil";
+    }
+
+    function goTo(step) {
+        stopPlayback();
+        index = step;
+        render();
+    }
+
+    if (frames.length === 0) {
+        message.textContent = "Kør MainHeap, og åbn browserlinket fra konsollen.";
+        [previous, next, play, slider].forEach(control => control.disabled = true);
+    } else {
+        slider.max = frames.length - 1;
+        previous.onclick = () => goTo(index - 1);
+        next.onclick = () => goTo(index + 1);
+        slider.oninput = () => goTo(Number(slider.value));
+        play.onclick = () => {
+            if (timer !== null) {
+                stopPlayback();
+                return;
+            }
+            if (index === frames.length - 1) {
+                index = 0;
+                render();
+            }
+            play.textContent = "Pause";
+            timer = setInterval(() => {
+                index++;
+                render();
+                if (index === frames.length - 1) {
+                    stopPlayback();
+                }
+            }, 1100);
+        };
+        render();
+    }
+</script>
+</body>
+</html>

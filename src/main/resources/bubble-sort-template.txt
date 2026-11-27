@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="da">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Bubble sort · Spil</title>
+    <style>
+        * { box-sizing: border-box; }
+        body { margin: 0; background: #eef2f6; color: #172635; font: 1rem system-ui, sans-serif; }
+        main { max-width: 860px; margin: 2rem auto; padding: 0 1rem; }
+        h1 { margin: 0 0 .4rem; }
+        p { margin: .5rem 0; }
+        .panel { background: white; border: 1px solid #ccd6e0; border-radius: 14px; padding: 1rem; }
+        .controls, .legend { display: flex; gap: .65rem; align-items: center; flex-wrap: wrap; }
+        button { padding: .55rem .8rem; border: 1px solid #aabacb; border-radius: 7px; background: white; color: inherit; font: inherit; cursor: pointer; }
+        button:disabled { opacity: .45; cursor: default; }
+        #play { background: #203e61; border-color: #203e61; color: white; }
+        #step { width: 100%; margin: 1rem 0 .25rem; }
+        output { color: #485c70; }
+        #message { min-height: 3em; font-weight: 600; }
+        ol { margin: 0; padding-left: 1.8rem; }
+        li { padding: .3rem .45rem; border-radius: 5px; }
+        .game { display: grid; grid-template-columns: minmax(8rem, 2fr) minmax(3rem, 2fr) 3rem; gap: .5rem; align-items: center; }
+        .rating { text-align: right; font-variant-numeric: tabular-nums; }
+        .track { height: .65rem; background: #e5ebf2; border-radius: 6px; overflow: hidden; }
+        .bar { height: 100%; background: #6485aa; }
+        .active { background: #fff0d1; }
+        .active .bar { background: #b76311; }
+        .fixed { background: #dff3e9; }
+        .fixed .bar { background: #287d58; }
+        .legend { margin-top: .8rem; }
+        .legend span { padding: .2rem .5rem; border-radius: 4px; }
+    </style>
+</head>
+<body>
+<main>
+    <h1>Bubble sort</h1>
+    <p>Den blandede liste sorteres fra laveste til højeste rating.</p>
+    <section class="panel" aria-label="Visualisering">
+        <div class="controls">
+            <button id="previous" type="button">Forrige</button>
+            <button id="play" type="button">Afspil</button>
+            <button id="next" type="button">Næste</button>
+        </div>
+        <input id="step" type="range" min="0" value="0" aria-label="Vælg trin">
+        <output id="progress" for="step"></output>
+        <p id="message" aria-live="polite"></p>
+        <ol id="games"></ol>
+        <div class="legend">
+            <span class="active">Sammenlignet par</span>
+            <span class="fixed">Endelig plads</span>
+        </div>
+    </section>
+</main>
+<script type="application/json" id="sort-data"><!-- SORT_DATA --></script>
+<script>
+    const data = document.getElementById("sort-data").textContent.trim();
+    const message = document.getElementById("message");
+    const frames = data.startsWith("[") ? JSON.parse(data) : [];
+    const previous = document.getElementById("previous");
+    const next = document.getElementById("next");
+    const play = document.getElementById("play");
+    const slider = document.getElementById("step");
+    const progress = document.getElementById("progress");
+    const games = document.getElementById("games");
+    const ratingFormat = new Intl.NumberFormat("da-DK", { minimumFractionDigits: 1 });
+    let index = 0;
+    let timer = null;
+
+    function describe(game) {
+        return game.title + " (" + ratingFormat.format(game.rating) + ")";
+    }
+
+    function stop() {
+        clearInterval(timer);
+        timer = null;
+        play.textContent = "Afspil";
+    }
+
+    function render() {
+        const frame = frames[index];
+        const last = index === frames.length - 1;
+        slider.value = index;
+        previous.disabled = index === 0;
+        next.disabled = last;
+        progress.textContent = "Trin " + index + " af " + (frames.length - 1);
+
+        if (frame.pass === 0) {
+            message.textContent = "Start: Spillene står i deres oprindelige rækkefølge.";
+        } else if (frame.pair >= 0) {
+            const left = frame.games[frame.pair + Number(frame.swapped)];
+            const right = frame.games[frame.pair + Number(!frame.swapped)];
+            const action = frame.swapped ? "bytter plads" : "beholder deres pladser";
+            message.textContent = "Gennemløb " + frame.pass + ": " + describe(left)
+                + " og " + describe(right) + " " + action + ".";
+        } else {
+            let result = "Den højeste rating i den usorterede del er nu på sin endelige plads.";
+            if (!frame.swapped) {
+                result = "Ingen ombytninger. Listen er sorteret.";
+            } else if (last) {
+                result = "Alle spil står på deres endelige plads.";
+            }
+            message.textContent = "Gennemløb " + frame.pass + " færdigt. " + result;
+        }
+
+        games.replaceChildren();
+        frame.games.forEach((game, position) => {
+            const item = document.createElement("li");
+            if (position >= frame.sortedFrom) {
+                item.className = "fixed";
+                item.setAttribute("aria-label", describe(game) + ", endelig plads");
+            } else if (frame.pair >= 0 && (position === frame.pair || position === frame.pair + 1)) {
+                item.className = "active";
+                item.setAttribute("aria-label", describe(game) + ", sammenlignet");
+            }
+
+            const row = document.createElement("div");
+            row.className = "game";
+            const title = document.createElement("span");
+            title.textContent = game.title;
+            const track = document.createElement("div");
+            track.className = "track";
+            track.setAttribute("aria-hidden", "true");
+            const bar = document.createElement("div");
+            bar.className = "bar";
+            bar.style.width = (game.rating / 5 * 100) + "%";
+            track.append(bar);
+            const rating = document.createElement("span");
+            rating.className = "rating";
+            rating.textContent = ratingFormat.format(game.rating);
+            row.append(title, track, rating);
+            item.append(row);
+            games.append(item);
+        });
+    }
+
+    function goTo(step) {
+        stop();
+        index = step;
+        render();
+    }
+
+    if (frames.length === 0) {
+        message.textContent = "Kør Main, og åbn browserlinket fra konsollen.";
+        [previous, next, play, slider].forEach(control => control.disabled = true);
+    } else {
+        slider.max = frames.length - 1;
+        previous.onclick = () => goTo(index - 1);
+        next.onclick = () => goTo(index + 1);
+        slider.oninput = () => goTo(Number(slider.value));
+        play.onclick = () => {
+            if (timer !== null) {
+                stop();
+                return;
+            }
+            if (index === frames.length - 1) {
+                index = 0;
+                render();
+            }
+            play.textContent = "Pause";
+            timer = setInterval(() => {
+                index++;
+                render();
+                if (index === frames.length - 1) {
+                    stop();
+                }
+            }, 950);
+        };
+        render();
+    }
+</script>
+</body>
+</html>

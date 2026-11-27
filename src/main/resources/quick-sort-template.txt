@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="da">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>QuickSort · Spil</title>
+    <style>
+        * { box-sizing: border-box; }
+        body { margin: 0; background: #eef2f6; color: #172635; font: 1rem system-ui, sans-serif; }
+        main { max-width: 920px; margin: 2rem auto; padding: 0 1rem; }
+        h1 { margin: 0 0 .5rem; }
+        .panel { background: white; border: 1px solid #ccd6e0; border-radius: 14px; padding: 1rem; }
+        .controls { display: flex; gap: .65rem; align-items: center; flex-wrap: wrap; }
+        button { padding: .55rem .8rem; border: 1px solid #aabacb; border-radius: 7px; background: white; color: inherit; font: inherit; cursor: pointer; }
+        button:disabled { opacity: .45; cursor: default; }
+        #play { background: #203e61; border-color: #203e61; color: white; }
+        #step { width: 100%; margin: 1rem 0 .25rem; }
+        #message { min-height: 3em; font-weight: 600; }
+        .tree, .branches { list-style: none; margin: 0; padding: 0; }
+        .branches { margin-left: .75rem; }
+        .branches > li { position: relative; padding: .5rem 0 0 1.2rem; }
+        .branches > li::before, .branches > li::after { content: ""; position: absolute; left: 0; border-color: #aabacb; border-style: solid; }
+        .branches > li::before { top: 0; bottom: 0; border-width: 0 0 0 1px; }
+        .branches > li::after { top: 1.45rem; width: 1.2rem; border-width: 1px 0 0; }
+        .branches > li:last-child::before { bottom: auto; height: 1.45rem; }
+        .node { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .55rem; padding: .35rem .6rem; border: 1px solid #d6e1eb; border-radius: 7px; background: #f1f5f9; }
+        .node.empty { color: #485c70; background: transparent; border-style: dashed; }
+        .node.current { border-color: #a35913; box-shadow: inset 3px 0 #a35913; }
+        .ratings { display: inline-flex; flex-wrap: wrap; gap: .25rem; }
+        .rating { padding: .12rem .38rem; border-radius: 4px; background: white; font-variant-numeric: tabular-nums; }
+        .rating.pivot { background: #fff0d1; color: #673706; font-weight: 700; }
+    </style>
+</head>
+<body>
+<main>
+    <h1>QuickSort</h1>
+    <p>Det blandede array deles omkring den valgte pivot i hvert rekursive kald.</p>
+    <section class="panel" aria-label="Visualisering">
+        <div class="controls">
+            <button id="previous" type="button">Forrige</button>
+            <button id="play" type="button">Afspil</button>
+            <button id="next" type="button">Næste</button>
+        </div>
+        <input id="step" type="range" min="0" value="0" aria-label="Vælg trin">
+        <output id="progress" for="step"></output>
+        <p id="message" aria-live="polite"></p>
+        <p id="sorted" hidden></p>
+        <ul id="tree" class="tree" aria-label="QuickSorts rekursive opdelinger"></ul>
+    </section>
+</main>
+<script type="application/json" id="sort-data"><!-- SORT_DATA --></script>
+<script>
+    const data = document.getElementById("sort-data").textContent.trim();
+    const frames = data.startsWith("[") ? JSON.parse(data) : [];
+    const message = document.getElementById("message");
+    const previous = document.getElementById("previous");
+    const next = document.getElementById("next");
+    const play = document.getElementById("play");
+    const slider = document.getElementById("step");
+    const progress = document.getElementById("progress");
+    const tree = document.getElementById("tree");
+    const ratingFormat = new Intl.NumberFormat("da-DK", { minimumFractionDigits: 1 });
+    let index = 0;
+    let timer = null;
+
+    function describe(game) {
+        return game.title + " (" + ratingFormat.format(game.rating) + ")";
+    }
+
+
+    const sorted = document.getElementById("sorted");
+
+    function ratingChip(game, isPivot) {
+        const chip = document.createElement("span");
+        chip.className = isPivot ? "rating pivot" : "rating";
+        chip.textContent = isPivot ? "Pivot · " + describe(game) : ratingFormat.format(game.rating);
+        chip.title = describe(game);
+        return chip;
+    }
+
+    function treeNode(games, start, label, partitions, active) {
+        const item = document.createElement("li");
+        const card = document.createElement("div");
+        const split = games.length > 1 ? partitions.get(start + ":" + games.length) : undefined;
+        card.className = games.length === 0 ? "node empty" : split === active ? "node current" : "node";
+
+        const title = document.createElement("strong");
+        title.textContent = label;
+        card.append(title);
+
+        if (games.length === 0) {
+            card.append("Tom");
+        } else if (games.length === 1) {
+            card.append(describe(games[0]));
+        } else {
+            const ratings = document.createElement("span");
+            ratings.className = "ratings";
+            (split?.spil ?? games).forEach((game, index) => {
+                ratings.append(ratingChip(game, split !== undefined && index === split.venstre.length));
+            });
+            card.append(ratings);
+        }
+        item.append(card);
+
+        if (split) {
+            const branches = document.createElement("ul");
+            branches.className = "branches";
+            branches.append(
+                treeNode(split.venstre, start, "Venstre (< pivot)", partitions, active),
+                treeNode(split.højre, start + split.venstre.length + 1, "Højre (≥ pivot)", partitions, active)
+            );
+            item.append(branches);
+        }
+        return item;
+    }
+
+    function render() {
+        const frame = frames[index];
+        const partitions = new Map();
+        for (let step = 1; step <= index; step++) {
+            const entry = frames[step];
+            if (entry.fase === "opdeling") {
+                partitions.set(entry.start + ":" + entry.spil.length, entry);
+            }
+        }
+
+        if (frame.fase === "start") {
+            message.textContent = "Start: Spillene står i deres oprindelige rækkefølge.";
+        } else if (frame.fase === "opdeling") {
+            const pivot = frame.spil[frame.venstre.length];
+            message.textContent = "Vælger " + frame.pivotValg + " element, " + describe(pivot)
+                + ", som pivot. Efter opdelingen er der " + frame.venstre.length + " til venstre og "
+                + frame.højre.length + " til højre. Pivoten står nu på plads "
+                + (frame.start + frame.venstre.length + 1) + ".";
+        } else {
+            message.textContent = "Alle opdelinger er færdige. Listen er sorteret.";
+        }
+
+        sorted.hidden = frame.fase !== "slut";
+        sorted.replaceChildren();
+        if (!sorted.hidden) {
+            const ratings = document.createElement("span");
+            ratings.className = "ratings";
+            frame.spil.forEach(game => ratings.append(ratingChip(game, false)));
+            sorted.append("Sorteret rækkefølge: ", ratings);
+        }
+
+        tree.replaceChildren(treeNode(frames[0].spil, 0, "Hele arrayet", partitions, frame));
+        slider.value = index;
+        previous.disabled = index === 0;
+        next.disabled = index === frames.length - 1;
+        progress.textContent = "Trin " + (index + 1) + " af " + frames.length;
+    }
+
+    function stopPlayback() {
+        clearInterval(timer);
+        timer = null;
+        play.textContent = "Afspil";
+    }
+
+    function goTo(step) {
+        stopPlayback();
+        index = step;
+        render();
+    }
+
+    if (frames.length === 0) {
+        message.textContent = "Kør MainQuick, og åbn browserlinket fra konsollen.";
+        [previous, next, play, slider].forEach(control => control.disabled = true);
+    } else {
+        slider.max = frames.length - 1;
+        previous.onclick = () => goTo(index - 1);
+        next.onclick = () => goTo(index + 1);
+        slider.oninput = () => goTo(Number(slider.value));
+        play.onclick = () => {
+            if (timer !== null) {
+                stopPlayback();
+                return;
+            }
+            if (index === frames.length - 1) {
+                index = 0;
+                render();
+            }
+            play.textContent = "Pause";
+            timer = setInterval(() => {
+                index++;
+                render();
+                if (index === frames.length - 1) {
+                    stopPlayback();
+                }
+            }, 1100);
+        };
+        render();
+    }
+</script>
+</body>
+</html>
